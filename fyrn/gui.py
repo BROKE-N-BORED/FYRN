@@ -468,14 +468,19 @@ HOW_TO_USE_SECTIONS = {
         "all. A model that cannot browse just chats, exactly "
         "as before.\n\n"
         "Every search and page read shows in the transcript "
-        "as it happens, with a short result line. Nothing "
-        "happens out of sight. The Browser view button (and "
-        "the window that opens when a search or read runs) "
-        "shows the results or the page as they come back, "
-        "and its Open in Forge Browser button opens the real "
-        "Forge Browser on the same page. Without Forge "
-        "Browser installed, a search or read says so plainly "
-        "and the chat carries on without the web."
+        "as it happens, with a short result line. A page "
+        "read opens in a visible agent tab in the real "
+        "Forge Browser window, starting Forge Browser first "
+        "if needed, so you can watch it work; if the page "
+        "wants a login or a human check, its tab stays open "
+        "for you. Web search itself still runs through Forge "
+        "Browser's command line and its results show in "
+        "Fyrn's Browser view. That view also shows a read "
+        "page and its screenshot when they come back, and "
+        "its Open in Forge Browser button opens the same "
+        "page in Forge Browser. Without Forge Browser "
+        "installed, a search or read says so plainly and "
+        "the chat carries on without the web."
     ),
     "Stats": (
         "While a model runs, the Chat tab shows live numbers: RAM "
@@ -5618,8 +5623,7 @@ class MainWindow(QMainWindow):
     def _browser_executor(self):
         if self._executor is None:
             self._executor = BrowserToolExecutor(
-                forge_override=get_forge_browser_path() or None,
-                shots_dir=self._home / "browser-shots")
+                forge_override=get_forge_browser_path() or None)
         return self._executor
 
     def show_browser_window(self):

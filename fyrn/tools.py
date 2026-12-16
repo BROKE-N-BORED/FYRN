@@ -31,11 +31,16 @@ import json
 import re
 import shutil
 import subprocess
-import time
 from pathlib import Path
 
 # How much of a web page web_read hands to the model.
 WEB_READ_CAP_CHARS = 12000
+
+# Forge Browser v0.15 may spend 60 seconds waiting for a cold
+# window, about 20 seconds retrying while its job handler starts,
+# then 180 seconds on the window job itself. Leave honest room
+# for that whole valid path instead of killing a cold start.
+WINDOW_READ_TIMEOUT_S = 300
 
 
 WEB_TOOL_DEFINITIONS = [
@@ -61,8 +66,8 @@ WEB_TOOL_DEFINITIONS = [
         "function": {
             "name": "web_read",
             "description": (
-                "Read a web page with Forge Browser and return "
-                "its text. Give the full URL."
+                "Read a web page in a visible Forge Browser "
+                "window tab and return its text. Give the full URL."
             ),
             "parameters": {
                 "type": "object",
@@ -193,6 +198,30 @@ def find_forge_browser_command(override=None):
     return None
 
 
+def _cli_failure_text(stderr, stdout):
+    """The useful plain reason from a failed Forge Browser CLI.
+
+    Shipped BrowserError failures are one ``Forge Browser: ...``
+    line, including the login/CAPTCHA tab handoff. An older CLI
+    without window-read instead prints argparse usage first and
+    the actual ``error:`` reason second, so taking only line one
+    would lose it. Other multi-line reasons are kept whole.
+    """
+    lines = [line.strip() for line in
+             (stderr or stdout or "").splitlines() if line.strip()]
+    if not lines:
+        return "unknown error"
+    for index, line in enumerate(lines):
+        if line.startswith("Forge Browser:"):
+            parts = [line[len("Forge Browser:"):].strip()]
+            parts.extend(lines[index + 1:])
+            return " ".join(part for part in parts if part)
+    for line in lines:
+        if ": error:" in line:
+            return line
+    return " ".join(lines)
+
+
 class ForgeBrowserClient:
     """Runs the installed Forge Browser's CLI commands and hands
     back parsed results. Raises ToolFailure with a plain sentence
@@ -232,8 +261,7 @@ class ForgeBrowserClient:
         except OSError:
             raise ToolFailure("Forge Browser could not be started.")
         if proc.returncode != 0:
-            line = (proc.stderr or proc.stdout or "").strip()
-            line = line.splitlines()[0] if line else "unknown error"
+            line = _cli_failure_text(proc.stderr, proc.stdout)
             raise ToolFailure(f"Forge Browser said: {line}")
         return proc.stdout
 
@@ -251,10 +279,19 @@ class ForgeBrowserClient:
                 "Forge Browser's search answer could not be read.")
         return [r for r in results if isinstance(r, dict)]
 
-    def fetch(self, url, max_chars=WEB_READ_CAP_CHARS):
-        """A page dict: url, final_url, title, markdown, ..."""
-        out = self._run(["fetch", url, "--json", "--max-chars",
-                         str(max_chars)])
+    def window_read(self, url, max_chars=WEB_READ_CAP_CHARS):
+        """Read a page in a visible agent tab in the real Forge
+        Browser window, starting Forge Browser first if needed.
+
+        Returns Forge Browser's page dict: url, final_url, title,
+        markdown, truncated, screenshot_path and markdown_path.
+        There is deliberately no headless fallback: a failed or
+        unsupported window read raises its plain reason.
+        """
+        out = self._run(
+            ["window-read", url, "--json", "--max-chars",
+             str(max_chars)],
+            timeout_s=WINDOW_READ_TIMEOUT_S)
         try:
             page = json.loads(out)
         except ValueError:
@@ -264,27 +301,6 @@ class ForgeBrowserClient:
             raise ToolFailure(
                 "Forge Browser's page answer could not be read.")
         return page
-
-    def screenshot(self, url, out_path):
-        """Save a PNG screenshot of a page. Returns the path, or
-        None when Forge Browser cannot render one (no rendering
-        engine installed) — a missing screenshot is not an error
-        worth failing the tool call over."""
-        if self._prefix is None:
-            return None
-        try:
-            proc = subprocess.run(
-                self._prefix + ["screenshot", url, "--out",
-                                str(out_path)],
-                capture_output=True, text=True,
-                timeout=self._timeout_s)
-        except (subprocess.TimeoutExpired, OSError):
-            return None
-        path = Path(out_path)
-        if proc.returncode == 0 and path.is_file() \
-                and path.stat().st_size > 0:
-            return path
-        return None
 
     def open_in_browser(self, url):
         """Open the real Forge Browser window on a page."""
@@ -329,13 +345,10 @@ class BrowserToolExecutor:
     (the Settings folder, when the user set one).
     on_event: callable(kind, data) - kind "web" carries
     browser view updates ({"kind": "search"|"page", ...}).
-    shots_dir: where web screenshots are saved (optional).
     """
 
-    def __init__(self, forge_override=None, on_event=None,
-                 shots_dir=None):
+    def __init__(self, forge_override=None, on_event=None):
         self._on_event = on_event
-        self._shots_dir = Path(shots_dir) if shots_dir else None
         self.forge = ForgeBrowserClient(override=forge_override)
 
     def execute(self, name, arguments):
@@ -389,29 +402,29 @@ class BrowserToolExecutor:
             raise ToolFailure("Reading a page needs its URL.")
         self._emit("web", {"kind": "busy",
                            "text": f"Reading: {url}"})
-        page = self.forge.fetch(url)
-        final_url = page.get("final_url") or url
+        page = self.forge.window_read(url)
+        requested_url = page.get("url") or url
+        final_url = page.get("final_url") or requested_url
         title = page.get("title") or ""
         markdown = page.get("markdown") or ""
-        screenshot = None
-        if self._shots_dir is not None:
-            try:
-                self._shots_dir.mkdir(parents=True, exist_ok=True)
-                shot_path = self._shots_dir / (
-                    f"page-{int(time.time() * 1000)}.png")
-                screenshot = self.forge.screenshot(final_url,
-                                                   shot_path)
-            except OSError:
-                screenshot = None
+        truncated = bool(page.get("truncated"))
+        screenshot = page.get("screenshot_path")
+        if not isinstance(screenshot, str) or not screenshot:
+            screenshot = None
+        markdown_path = page.get("markdown_path")
+        if not isinstance(markdown_path, str) or not markdown_path:
+            markdown_path = None
         self._emit("web", {
-            "kind": "page", "url": final_url, "title": title,
-            "markdown": markdown,
-            "screenshot": str(screenshot) if screenshot else None,
+            "kind": "page", "url": final_url,
+            "requested_url": requested_url, "title": title,
+            "markdown": markdown, "truncated": truncated,
+            "screenshot": screenshot,
+            "markdown_path": markdown_path,
         })
         text = markdown
-        if page.get("truncated"):
+        if truncated:
             text += ("\n[The page is longer; only part of it is "
                      "shown.]")
-        if title:
-            text = f"{title}\n{final_url}\n\n{text}"
+        heading = f"{title}\n{final_url}" if title else final_url
+        text = f"{heading}\n\n{text}"
         return text, f"read {final_url}"

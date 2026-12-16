@@ -1,5 +1,20 @@
 # Changelog
 
+## Fyrn v0.14 (2026-12-16)
+
+- **Page reads happen where you can see them.** When web
+  browsing is on and a model reads a page, Fyrn now asks the
+  installed Forge Browser to open that page in a visible
+  agent tab in its real window, starting Forge Browser first
+  if needed. The text and screenshot come from that same
+  window read. If a page wants a login or a human check, the
+  read stops with Forge Browser's plain reason and the tab
+  stays open for you; Fyrn does not quietly fall back to an
+  invisible page fetch. Web search is unchanged: it still
+  runs through Forge Browser's command line, with results in
+  Fyrn's Browser view. Browsing remains off in every chat
+  until you turn it on.
+
 ## Fyrn v0.13 (2026-11-26)
 
 A repair release for what the first real-PC run of the

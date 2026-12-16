@@ -274,6 +274,31 @@ class BrowsingChatGuiTests(GuiTestCase):
         self.assertIn("Web search - stub query",
                       window.transcript.toPlainText())
 
+    def test_window_read_fills_browser_view_with_screenshot(self):
+        app_dir = self._stub_browser()
+        runner = FakeRunner(
+            supports_tools=True,
+            tool_script=[("call", "web_read",
+                          {"url": "https://example.com/a"}),
+                         ("text", "Read it.")])
+        window = self._window(runner)
+        window.browsing_check.setChecked(True)
+        window.chat_input.setText("Read that page")
+        window.send_message()
+        self.wait_chat(window)
+        view = window.browser_window
+        self.assertIsNotNone(view)
+        self.assertEqual(view.status_label.text(), "Stub Page")
+        self.assertEqual(view.url_label.text(),
+                         "https://example.com/final")
+        self.assertEqual(view.content_view.toPlainText(),
+                         "Stub page text.")
+        self.assertTrue(view.screenshot_label.isVisible())
+        self.assertFalse(view.screenshot_label.pixmap().isNull())
+        self.assertTrue((app_dir / "shot.png").is_file())
+        self.assertIn("Result: read https://example.com/final",
+                      window.transcript.toPlainText())
+
     def test_model_without_browsing_chats_as_before(self):
         runner = FakeRunner()  # supports_tools=False
         window = self._window(runner)

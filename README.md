@@ -100,9 +100,13 @@ only change Fyrn's own code will still update in-app.
 - **Web browsing:** a model whose own chat template supports
   it can search the web and read pages mid-chat, through Forge
   Browser (the browser app on this PC), and every search and
-  read shows in the transcript as it happens. The Browser view
-  window shows the search or page as it comes back, with a
-  button that opens the real Forge Browser on the same page.
+  read shows in the transcript as it happens. A page read opens
+  in a visible agent tab in the real Forge Browser window,
+  starting Forge Browser first if needed; a login or human-check
+  tab stays open for you. Web search itself still runs through
+  Forge Browser's command line. Fyrn's Browser view shows the
+  search results or the read page and screenshot as they come
+  back, with a button that opens the same page in Forge Browser.
   Browsing is off for every chat until you turn it on with the
   Web browsing via Forge Browser box on the Chat tab, and a
   model that cannot browse just chats, exactly as before; the
